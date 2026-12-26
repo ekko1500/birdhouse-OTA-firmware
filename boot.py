@@ -4,3 +4,8 @@ try:
     Partition.mark_app_valid_cancel_rollback()
 except Exception:
     pass
+try:
+    import wifi_ota
+    wifi_ota.auto_check()
+except Exception as e:
+    print("OTA check skipped:", e)

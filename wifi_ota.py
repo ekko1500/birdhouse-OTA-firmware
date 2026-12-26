@@ -1,5 +1,6 @@
 import gc
 import hashlib
+import json
 import network
 import socket
 import time
@@ -7,7 +8,6 @@ from esp32 import Partition
 
 BLOCK_SIZE = 4096
 APP_MAGIC = b"\x32\x54\xcd\xab"
-_WS = (0x09, 0x0A, 0x0D, 0x20)
 
 
 def _hex(data):
@@ -192,6 +192,21 @@ def _body_chunks(sock, headers):
                 yield data
 
 
+def _download_small(url, limit=4096):
+    sock = None
+    try:
+        sock, headers = _open_http(url)
+        data = bytearray()
+        for chunk in _body_chunks(sock, headers):
+            data.extend(chunk)
+            if len(data) > limit:
+                raise ValueError("response too large")
+        return bytes(data)
+    finally:
+        if sock:
+            sock.close()
+
+
 def _download(url, writer):
     sock = None
     try:
@@ -204,6 +219,42 @@ def _download(url, writer):
     finally:
         if sock:
             sock.close()
+
+
+def current_version():
+    try:
+        import board_meta
+        return int(board_meta.FW_VERSION)
+    except ImportError:
+        return 1
+
+
+def fetch_manifest(bases):
+    best = None
+    last_error = None
+    for base in bases:
+        url = base + "manifest.json"
+        for attempt in range(2):
+            try:
+                data = _download_small(url)
+                item = json.loads(data.decode())
+                version = int(item["version"])
+                size = int(item["size"])
+                sha = str(item["sha256"]).lower()
+                name = str(item["file"])
+                if len(sha) != 64:
+                    raise ValueError("bad sha256 in manifest")
+                if best is None or version > int(best["version"]):
+                    best = {"version": version, "size": size, "sha256": sha, "file": name}
+                print("manifest:", version, "from", base)
+                break
+            except (OSError, ValueError) as e:
+                last_error = e
+                print("manifest failed:", base, repr(e))
+                time.sleep(1)
+    if best is None:
+        raise last_error if last_error else OSError("no manifest")
+    return best
 
 
 def _verify_readback(part, total, digest_hex):
@@ -227,17 +278,28 @@ def _verify_readback(part, total, digest_hex):
         raise ValueError("flash readback SHA256 mismatch: " + got)
 
 
-def run(restart=True, rounds=2):
+def run(restart=True, rounds=2, force=False, manifest=None):
     import wifi_ota_config as cfg
 
     _connect(cfg.WIFI_SSID, cfg.WIFI_PASSWORD, 25)
+    if manifest is None:
+        manifest = fetch_manifest(cfg.MANIFEST_BASES)
+    version = int(manifest["version"])
+    current = current_version()
+    if not force and version <= current:
+        print("OTA up to date:", current)
+        return None
+    size = int(manifest["size"])
+    sha = str(manifest["sha256"]).lower()
+    name = manifest.get("file", "micropython.bin")
+    urls = [base + name for base in cfg.MANIFEST_BASES]
     running = Partition(Partition.RUNNING)
     target = running.get_next_update()
     info = target.info()
     print("OTA slot:", running.info()[4], "->", info[4], hex(info[2]), info[3], "bytes")
     last_error = None
     for _ in range(rounds):
-        for url in cfg.FIRMWARE_URLS:
+        for url in urls:
             try:
                 gc.collect()
                 print("free mem:", gc.mem_free())
@@ -248,9 +310,9 @@ def run(restart=True, rounds=2):
                 elapsed = time.ticks_diff(time.ticks_ms(), start)
                 digest, total = writer.finish()
                 digest_hex = _hex(digest)
-                if total != cfg.EXPECTED_SIZE:
+                if total != size:
                     raise ValueError("unexpected size %d" % total)
-                if digest_hex != cfg.EXPECTED_SHA256.lower():
+                if digest_hex != sha:
                     raise ValueError("download SHA256 mismatch: " + digest_hex)
                 print("download verified:", total, "bytes", digest_hex, "in", elapsed, "ms")
                 _verify_readback(target, total, digest_hex)
@@ -260,9 +322,23 @@ def run(restart=True, rounds=2):
                 if restart:
                     import machine
                     machine.reset()
-                return digest_hex
+                return version
             except (OSError, ValueError) as e:
                 last_error = e
                 print("failed:", url, repr(e))
                 time.sleep(1)
     raise last_error
+
+
+def auto_check():
+    import wifi_ota_config as cfg
+
+    _connect(cfg.WIFI_SSID, cfg.WIFI_PASSWORD, 25)
+    manifest = fetch_manifest(cfg.MANIFEST_BASES)
+    current = current_version()
+    version = int(manifest["version"])
+    if version <= current:
+        print("OTA up to date:", current)
+        return False
+    print("OTA available:", current, "->", version)
+    return run(manifest=manifest, restart=True)
