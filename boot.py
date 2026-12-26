@@ -6,6 +6,6 @@ except Exception:
     pass
 try:
     import wifi_ota
-    wifi_ota.auto_check()
+    wifi_ota.start_auto_check()
 except Exception as e:
     print("OTA check skipped:", e)

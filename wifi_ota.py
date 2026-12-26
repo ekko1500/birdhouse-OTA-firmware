@@ -10,6 +10,14 @@ BLOCK_SIZE = 4096
 APP_MAGIC = b"\x32\x54\xcd\xab"
 
 
+_quiet = False
+
+
+def _log(*args):
+    if not _quiet:
+        print(*args)
+
+
 def _hex(data):
     return "".join("%02x" % b for b in data)
 
@@ -37,7 +45,7 @@ class _Writer:
             self.part.writeblocks(self.block, chunk)
             self.block += 1
             if self.block % 64 == 0:
-                print("  written", self.block * BLOCK_SIZE)
+                _log("  written", self.block * BLOCK_SIZE)
 
     def finish(self):
         if self.buf:
@@ -62,7 +70,7 @@ def _connect(ssid, password, timeout):
             if time.ticks_diff(time.ticks_ms(), start) > timeout * 1000:
                 raise OSError("WiFi connect failed, status=%d" % wlan.status())
             time.sleep_ms(250)
-    print("WiFi connected:", wlan.ifconfig()[0])
+    _log("WiFi connected:", wlan.ifconfig()[0])
     return wlan
 
 
@@ -246,11 +254,11 @@ def fetch_manifest(bases):
                     raise ValueError("bad sha256 in manifest")
                 if best is None or version > int(best["version"]):
                     best = {"version": version, "size": size, "sha256": sha, "file": name}
-                print("manifest:", version, "from", base)
+                _log("manifest:", version, "from", base)
                 break
             except (OSError, ValueError) as e:
                 last_error = e
-                print("manifest failed:", base, repr(e))
+                _log("manifest failed:", base, repr(e))
                 time.sleep(1)
     if best is None:
         raise last_error if last_error else OSError("no manifest")
@@ -287,7 +295,7 @@ def run(restart=True, rounds=2, force=False, manifest=None):
     version = int(manifest["version"])
     current = current_version()
     if not force and version <= current:
-        print("OTA up to date:", current)
+        _log("OTA up to date:", current)
         return None
     size = int(manifest["size"])
     sha = str(manifest["sha256"]).lower()
@@ -296,15 +304,15 @@ def run(restart=True, rounds=2, force=False, manifest=None):
     running = Partition(Partition.RUNNING)
     target = running.get_next_update()
     info = target.info()
-    print("OTA slot:", running.info()[4], "->", info[4], hex(info[2]), info[3], "bytes")
+    _log("OTA slot:", running.info()[4], "->", info[4], hex(info[2]), info[3], "bytes")
     last_error = None
     for _ in range(rounds):
         for url in urls:
             try:
                 gc.collect()
-                print("free mem:", gc.mem_free())
+                _log("free mem:", gc.mem_free())
                 writer = _Writer(target, info[3])
-                print("downloading:", url)
+                _log("downloading:", url)
                 start = time.ticks_ms()
                 _download(url, writer)
                 elapsed = time.ticks_diff(time.ticks_ms(), start)
@@ -314,18 +322,18 @@ def run(restart=True, rounds=2, force=False, manifest=None):
                     raise ValueError("unexpected size %d" % total)
                 if digest_hex != sha:
                     raise ValueError("download SHA256 mismatch: " + digest_hex)
-                print("download verified:", total, "bytes", digest_hex, "in", elapsed, "ms")
+                _log("download verified:", total, "bytes", digest_hex, "in", elapsed, "ms")
                 _verify_readback(target, total, digest_hex)
-                print("flash readback verified")
+                _log("flash readback verified")
                 target.set_boot()
-                print("BOOT_SET", info[4], hex(info[2]))
+                _log("BOOT_SET", info[4], hex(info[2]))
                 if restart:
                     import machine
                     machine.reset()
                 return version
             except (OSError, ValueError) as e:
                 last_error = e
-                print("failed:", url, repr(e))
+                _log("failed:", url, repr(e))
                 time.sleep(1)
     raise last_error
 
@@ -338,7 +346,24 @@ def auto_check():
     current = current_version()
     version = int(manifest["version"])
     if version <= current:
-        print("OTA up to date:", current)
+        _log("OTA up to date:", current)
         return False
-    print("OTA available:", current, "->", version)
+    _log("OTA available:", current, "->", version)
     return run(manifest=manifest, restart=True)
+
+
+def _auto_check_thread():
+    global _quiet
+    _quiet = True
+    try:
+        auto_check()
+    except Exception:
+        pass
+    finally:
+        _quiet = False
+
+
+def start_auto_check(stack_size=16384):
+    import _thread
+    _thread.stack_size(stack_size)
+    return _thread.start_new_thread(_auto_check_thread, ())
