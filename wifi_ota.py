@@ -241,6 +241,11 @@ def fetch_manifest(bases):
     best = None
     last_error = None
     for base in bases:
+        if "cdn.jsdelivr.net" in base:
+            try:
+                _download_small(base.replace("cdn.jsdelivr.net", "purge.jsdelivr.net") + "manifest.json", 4096)
+            except Exception as e:
+                _log("purge failed:", repr(e))
         url = base + "manifest.json"
         for attempt in range(2):
             try:
