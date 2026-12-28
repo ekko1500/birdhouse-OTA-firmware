@@ -2,6 +2,7 @@ import gc
 import hashlib
 import json
 import network
+import ota_state
 import socket
 import time
 from esp32 import Partition
@@ -311,36 +312,40 @@ def run(restart=True, rounds=2, force=False, manifest=None):
     info = target.info()
     _log("OTA slot:", running.info()[4], "->", info[4], hex(info[2]), info[3], "bytes")
     last_error = None
-    for _ in range(rounds):
-        for url in urls:
-            try:
-                gc.collect()
-                _log("free mem:", gc.mem_free())
-                writer = _Writer(target, info[3])
-                _log("downloading:", url)
-                start = time.ticks_ms()
-                _download(url, writer)
-                elapsed = time.ticks_diff(time.ticks_ms(), start)
-                digest, total = writer.finish()
-                digest_hex = _hex(digest)
-                if total != size:
-                    raise ValueError("unexpected size %d" % total)
-                if digest_hex != sha:
-                    raise ValueError("download SHA256 mismatch: " + digest_hex)
-                _log("download verified:", total, "bytes", digest_hex, "in", elapsed, "ms")
-                _verify_readback(target, total, digest_hex)
-                _log("flash readback verified")
-                target.set_boot()
-                _log("BOOT_SET", info[4], hex(info[2]))
-                if restart:
-                    import machine
-                    machine.reset()
-                return version
-            except (OSError, ValueError) as e:
-                last_error = e
-                _log("failed:", url, repr(e))
-                time.sleep(1)
-    raise last_error
+    ota_state.updating = True
+    try:
+        for _ in range(rounds):
+            for url in urls:
+                try:
+                    gc.collect()
+                    _log("free mem:", gc.mem_free())
+                    writer = _Writer(target, info[3])
+                    _log("downloading:", url)
+                    start = time.ticks_ms()
+                    _download(url, writer)
+                    elapsed = time.ticks_diff(time.ticks_ms(), start)
+                    digest, total = writer.finish()
+                    digest_hex = _hex(digest)
+                    if total != size:
+                        raise ValueError("unexpected size %d" % total)
+                    if digest_hex != sha:
+                        raise ValueError("download SHA256 mismatch: " + digest_hex)
+                    _log("download verified:", total, "bytes", digest_hex, "in", elapsed, "ms")
+                    _verify_readback(target, total, digest_hex)
+                    _log("flash readback verified")
+                    target.set_boot()
+                    _log("BOOT_SET", info[4], hex(info[2]))
+                    if restart:
+                        import machine
+                        machine.reset()
+                    return version
+                except (OSError, ValueError) as e:
+                    last_error = e
+                    _log("failed:", url, repr(e))
+                    time.sleep(1)
+        raise last_error
+    finally:
+        ota_state.updating = False
 
 
 def auto_check():
