@@ -1,1 +1,5 @@
-updating = False
+IDLE = 0
+CHECKING = 1
+UPDATING = 2
+ERROR = 3
+state = IDLE

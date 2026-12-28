@@ -7,23 +7,42 @@ try:
 except ImportError:
     BLINK_MS = 1000
 
+ERROR_PATTERN = ((1, 100), (0, 100), (1, 100), (0, 100), (1, 100), (0, 1000))
+
 led = Pin(2, Pin.OUT)
 led.value(0)
-blink_state = False
-next_toggle = time.ticks_ms()
+current_state = None
+on = False
+pat_index = 0
+last = time.ticks_ms()
 
 while True:
-    if ota_state.updating:
-        led.value(1)
-        blink_state = True
-        next_toggle = time.ticks_ms()
-    else:
-        if blink_state:
-            blink_state = False
+    now = time.ticks_ms()
+    state = ota_state.state
+    if state != current_state:
+        current_state = state
+        last = now
+        pat_index = 0
+        on = False
+        if state == ota_state.UPDATING:
+            led.value(1)
+            on = True
+        elif state == ota_state.ERROR:
+            led.value(ERROR_PATTERN[0][0])
+        else:
             led.value(0)
-            next_toggle = time.ticks_ms()
-        if time.ticks_diff(time.ticks_ms(), next_toggle) >= BLINK_MS:
-            blink_state = not blink_state
-            led.value(1 if blink_state else 0)
-            next_toggle = time.ticks_ms()
+    elif state == ota_state.UPDATING:
+        led.value(1)
+        on = True
+    elif state == ota_state.ERROR:
+        if time.ticks_diff(now, last) >= ERROR_PATTERN[pat_index][1]:
+            pat_index = (pat_index + 1) % len(ERROR_PATTERN)
+            last = now
+            led.value(ERROR_PATTERN[pat_index][0])
+    else:
+        interval = 100 if state == ota_state.CHECKING else BLINK_MS
+        if time.ticks_diff(now, last) >= interval:
+            on = not on
+            led.value(1 if on else 0)
+            last = now
     time.sleep_ms(20)

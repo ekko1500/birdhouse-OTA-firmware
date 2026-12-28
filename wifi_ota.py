@@ -295,25 +295,30 @@ def _verify_readback(part, total, digest_hex):
 def run(restart=True, rounds=2, force=False, manifest=None):
     import wifi_ota_config as cfg
 
-    _connect(cfg.WIFI_SSID, cfg.WIFI_PASSWORD, 25)
     if manifest is None:
-        manifest = fetch_manifest(cfg.MANIFEST_BASES)
-    version = int(manifest["version"])
-    current = current_version()
-    if not force and version <= current:
-        _log("OTA up to date:", current)
-        return None
-    size = int(manifest["size"])
-    sha = str(manifest["sha256"]).lower()
-    name = manifest.get("file", "micropython.bin")
-    urls = [base + name for base in cfg.MANIFEST_BASES]
-    running = Partition(Partition.RUNNING)
-    target = running.get_next_update()
-    info = target.info()
-    _log("OTA slot:", running.info()[4], "->", info[4], hex(info[2]), info[3], "bytes")
-    last_error = None
-    ota_state.updating = True
+        ota_state.state = ota_state.CHECKING
+        print("[OTA] checking for updates...")
     try:
+        _connect(cfg.WIFI_SSID, cfg.WIFI_PASSWORD, 25)
+        if manifest is None:
+            manifest = fetch_manifest(cfg.MANIFEST_BASES)
+        version = int(manifest["version"])
+        current = current_version()
+        if not force and version <= current:
+            ota_state.state = ota_state.IDLE
+            print("[OTA] OK: up to date (version %d)" % current)
+            return None
+        size = int(manifest["size"])
+        sha = str(manifest["sha256"]).lower()
+        name = manifest.get("file", "micropython.bin")
+        urls = [base + name for base in cfg.MANIFEST_BASES]
+        running = Partition(Partition.RUNNING)
+        target = running.get_next_update()
+        info = target.info()
+        _log("OTA slot:", running.info()[4], "->", info[4], hex(info[2]), info[3], "bytes")
+        ota_state.state = ota_state.UPDATING
+        print("[OTA] updating version %d -> %d (slot %s)" % (current, version, info[4]))
+        last_error = None
         for _ in range(rounds):
             for url in urls:
                 try:
@@ -335,31 +340,30 @@ def run(restart=True, rounds=2, force=False, manifest=None):
                     _log("flash readback verified")
                     target.set_boot()
                     _log("BOOT_SET", info[4], hex(info[2]))
+                    print("[OTA] OK: version %d verified; boot slot %s" % (version, info[4]))
                     if restart:
                         import machine
                         machine.reset()
+                    ota_state.state = ota_state.IDLE
                     return version
                 except (OSError, ValueError) as e:
                     last_error = e
                     _log("failed:", url, repr(e))
                     time.sleep(1)
+        if last_error is None:
+            last_error = OSError("update failed")
         raise last_error
-    finally:
-        ota_state.updating = False
+    except Exception as e:
+        ota_state.state = ota_state.ERROR
+        print("[OTA] ERROR:", repr(e))
+        raise
 
 
 def auto_check():
-    import wifi_ota_config as cfg
-
-    _connect(cfg.WIFI_SSID, cfg.WIFI_PASSWORD, 25)
-    manifest = fetch_manifest(cfg.MANIFEST_BASES)
-    current = current_version()
-    version = int(manifest["version"])
-    if version <= current:
-        _log("OTA up to date:", current)
+    try:
+        return run(restart=True)
+    except Exception:
         return False
-    _log("OTA available:", current, "->", version)
-    return run(manifest=manifest, restart=True)
 
 
 def _auto_check_thread():
