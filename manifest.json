@@ -1,6 +1,6 @@
 {
   "version": 8,
-  "size": 1462880,
-  "sha256": "8c8393345a6fb4d957ed2fb66af80642dc1790b6f684bb6b90fc8e1134ab8715",
-  "file": "micropython-v7.bin"
+  "size": 1468320,
+  "sha256": "bb394eb8df0694ed4a6f61d52c34affc916471c407e6e8814f515688b156351b",
+  "file": "micropython-v8.bin"
 }
