@@ -1,6 +1,6 @@
 {
-  "version": 5,
+  "version": 6,
   "size": 1468320,
-  "sha256": "b1d6befca01db58fe43d35f8a1e6af2a64ab8ebbc35aa2a91c1e02386f81e62d",
-  "file": "micropython-v5.bin"
+  "sha256": "9b66fc15642a2a87532f732d4506571df8f7b5816115bcf0f6241b4f900bdc81",
+  "file": "micropython-v6.bin"
 }
